@@ -1,0 +1,36 @@
+{
+  "name": "p4-stacksolver",
+  "version": "1.0.0",
+  "description": "StackSolver: aplicación full stack (frontend + API GraphQL + MongoDB)",
+  "main": "backend/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "nodemon backend/server.js"
+  },
+  "keyword": [],
+  "author": "",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jadark-dev/P4-StackSolver.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jadark-dev/P4-StackSolver/issues"
+  },
+  "homepage": "https://github.com/jadark-dev/P4-StackSolver#readme",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-graphql": "^0.12.0",
+    "graphql": "^15.11.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongodb": "^7.8.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
+

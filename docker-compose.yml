@@ -1,0 +1,35 @@
+services:
+
+  # Servicio 1: la base de datos MongoDB
+  mongo:
+    image: mongo:7
+    container_name: stacksolver-p4-mongo
+    restart: unless-stopped
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  #Servicio 2: nuestra API GraphQL
+  api:
+    build: .
+    container_name: stacksolver-p4-app
+    restart: unless-stopped
+    ports:
+      - "4004:4000"
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      PORT: 4000
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en el archivo .env}
+    depends_on:
+      mongo:
+        condition: service_healthy #Espera a que MongoDB esté listo antes de arrancar la API
+
+# Volumen con nombre donde MongoDB guarda los datos de forma permanente
+volumes:
+  mongo-data:
