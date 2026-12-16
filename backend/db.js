@@ -3,7 +3,7 @@
 
 import { MongoClient } from "mongodb";
 import dotenv from 'dotenv';
-import bcrypt from 'bcryptjs'; // <-- NUEVA IMPORTACIÓN
+import bcrypt from 'bcryptjs';
 import { prepararColecciones } from './esquemasMongo.js';
 
 //cargamos las variables del archivo .env
@@ -23,7 +23,7 @@ export async function conectarDB() {
         db = client.db('StackSolverP4');
         //Validación $jsonSchema e índices de búsqueda (esquemasMongo.js)
         await prepararColecciones(db);
-        
+
         // 1. Índices de Usuarios (email único)
         await db.collection("usuarios").createIndex(
             { email: 1 },
@@ -45,9 +45,16 @@ export async function conectarDB() {
             await db.collection("usuarios").insertOne({
                 nombre: "Administrador",
                 email: adminEmail,
-                password: passwordEncriptada
+                password: passwordEncriptada,
+                rol: "admin"
             });
             console.log(`Usuario administrador creado: ${adminEmail} / admin123`);
+        } else if (!adminExistente.rol) {
+            await db.collection("usuarios").updateOne(
+                { email: adminEmail },
+                { $set: { rol: "admin" } }
+            );
+            console.log(`Rol de administrador asignado a ${adminEmail}`);
         }
 
         console.log("Conectado a MongoDB!");
@@ -63,3 +70,4 @@ export function getDB() {
     if (!db) throw new Error("Base de Datos no inicializada");
     return db;
 }
+

@@ -21,8 +21,9 @@ const esquemas = {
                 nombre: { bsonType: 'string', minLength: 1, description: 'Nombre obligatorio' },
                 email: { bsonType: 'string', pattern: PATRON_EMAIL, description: 'Email con formato válido' },
                 //Usamos un hash de bcrypt que siempre mide 60 caracteres: Impide guardar contraseñas en texto plano
-                password: { bsonType: 'string', minLength: 60, description: 'Hash de bcrypt' }
-
+                password: { bsonType: 'string', minLength: 60, description: 'Hash de bcrypt' },
+                // Rol del usuario: admin o usuario normal (P4)
+                rol: { enum: ['admin', 'usuario'], description: "Solo 'admin' o 'usuario'" }
             }
         }
     },
