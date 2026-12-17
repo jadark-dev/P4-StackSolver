@@ -16,10 +16,6 @@ export async function consultarGraphQL(query, variables = {}) {
         throw new Error("El servidor no ha devuelto una respuesta JSON válida.");
     }
 
-    if (!respuesta.ok) {
-        throw new Error(`Error HTTP ${respuesta.status} al consultar la API.`);
-    }
-
     if (!resultado || typeof resultado !== "object") {
         throw new Error("La respuesta de la API no tiene el formato esperado.");
     }
@@ -28,6 +24,10 @@ export async function consultarGraphQL(query, variables = {}) {
         throw new Error(
             resultado.errors.map((error) => error.message).join("\n")
         );
+    }
+
+    if (!respuesta.ok) {
+        throw new Error(`Error HTTP ${respuesta.status} al consultar la API.`);
     }
 
     if (!Object.hasOwn(resultado, "data")) {
