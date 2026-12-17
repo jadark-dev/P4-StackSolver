@@ -4,60 +4,72 @@
 import { getDB } from './db.js';
 import { ObjectId } from 'mongodb';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { JWT_SECRET } from './config.js'; // <-- 1. Importamos la clave desde config.js
 import { consultasAvanzadas } from './consultasAvanzadas.js';
 
-// (La línea de JWT_SECRET duplicada se ha eliminado)
+// Helper de control de acceso basado en roles (P4)
+function requireRole(user, roles) {
+    if (!user) {
+        throw new Error('No autenticado');
+    }
+    if (!roles.includes(user.rol)) {
+        throw new Error('Sin permiso');
+    }
+}
 
 export const resolvers = {
-    
+
     //Consultas avanzadas: filtros, paginación, $lookup y $group (consultasAvanzadas.js)
     ...consultasAvanzadas,
 
-    
     // ==========================================
-    // MUTATIONS (Escritura y Autenticación)
+    // AUTENTICACIÓN Y SESIÓN (P4)
     // ==========================================
 
-    login: async ({ email, password }) => {
+    login: async ({ email, password }, context) => {
         const db = getDB();
         const emailLimpio = email.trim().toLowerCase();
 
         const usuario = await db.collection("usuarios").findOne({ email: emailLimpio });
 
-        // 2. Mensaje unificado para evitar enumeración de usuarios
+        // Mensaje unificado para evitar enumeración de usuarios
         if (!usuario) {
-            throw new Error("Email o contraseña incorrectas"); // <-- CAMBIADO
+            throw new Error("Email o contraseña incorrectas");
         }
 
         const passwordValida = await bcrypt.compare(password, usuario.password);
-
-        // 2. Mensaje unificado
         if (!passwordValida) {
-            throw new Error("Email o contraseña incorrectas"); // <-- CAMBIADO
+            throw new Error("Email o contraseña incorrectas");
         }
 
-        const token = jwt.sign(
-            { id: usuario._id.toString(), email: usuario.email },
-            JWT_SECRET,
-            { expiresIn: '2h' }
-        );
-
-        return {
-            token,
-            usuario: {
-                id: usuario._id.toString(),
-                nombre: usuario.nombre,
-                email: usuario.email
-            }
+        // Guardamos el usuario en la sesión del servidor
+        context.session.user = {
+            id: usuario._id.toString(),
+            nombre: usuario.nombre,
+            email: usuario.email,
+            rol: usuario.rol || 'usuario'
         };
+
+        return context.session.user;
     },
 
+    logout: async (_, context) => {
+        if (!context.session) return true;
+        await new Promise((resolve, reject) =>
+            context.session.destroy(err => (err ? reject(err) : resolve()))
+        );
+        return true;
+    },
+
+    usuarioActivo: async (_, context) => {
+        return context.user || null;
+    },
+
+    // ==========================================
+    // MUTATIONS (Escritura)
+    // ==========================================
+
     crearUsuario: async ({ nombre, email, password }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
-        }
+        requireRole(context.user, ['admin']);
 
         const nombreLimpio = nombre.trim();
         const emailLimpio = email.trim().toLowerCase();
@@ -85,7 +97,8 @@ export const resolvers = {
         const nuevoUsuario = {
             nombre: nombreLimpio,
             email: emailLimpio,
-            password: passwordEncriptada 
+            password: passwordEncriptada,
+            rol: 'usuario'
         };
 
         const resultado = await db.collection("usuarios").insertOne(nuevoUsuario);
@@ -93,13 +106,17 @@ export const resolvers = {
         return {
             id: resultado.insertedId.toHexString(),
             nombre: nuevoUsuario.nombre,
-            email: nuevoUsuario.email
+            email: nuevoUsuario.email,
+            rol: nuevoUsuario.rol
         };
     },
 
     actualizarUsuario: async ({ id, nombre, email, password }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
+        requireRole(context.user, ['admin', 'usuario']);
+
+        // Un usuario normal solo puede editarse a sí mismo
+        if (context.user.rol !== 'admin' && context.user.id !== id) {
+            throw new Error('Sin permiso');
         }
 
         if (!ObjectId.isValid(id)) {
@@ -146,17 +163,18 @@ export const resolvers = {
             throw new Error("No existe un usuario con ese identificador.");
         }
 
+        const usuarioActualizado = await db.collection("usuarios").findOne({ _id: identificador });
+
         return {
             id: identificador.toHexString(),
             nombre: datos.nombre,
-            email: datos.email
+            email: datos.email,
+            rol: usuarioActualizado.rol || 'usuario'
         };
     },
 
     borrarUsuario: async ({ id }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
-        }
+        requireRole(context.user, ['admin']);
 
         if (!ObjectId.isValid(id)) {
             throw new Error("El identificador del usuario no es válido.");
@@ -164,11 +182,11 @@ export const resolvers = {
 
         const db = getDB();
 
-        // 3. Buscar los IDs de los intercambios del usuario antes de borrarlos
+        // Buscar los IDs de los intercambios del usuario antes de borrarlos
         const intercambiosUsuario = await db.collection("intercambios").find({ usuarioId: id }).toArray();
         const idsIntercambios = intercambiosUsuario.map(i => i._id.toHexString());
 
-        // 3. Borrar las selecciones de OTROS usuarios que apuntaban a esos intercambios
+        // Borrar las selecciones de OTROS usuarios que apuntaban a esos intercambios
         if (idsIntercambios.length > 0) {
             await db.collection("selecciones").deleteMany({ intercambioId: { $in: idsIntercambios } });
         }
@@ -192,8 +210,11 @@ export const resolvers = {
     },
 
     crearIntercambio: async ({ tipo, titulo, email, fecha, descripcion, usuarioId }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
+        requireRole(context.user, ['admin', 'usuario']);
+
+        // Un usuario normal solo puede crear intercambios a su nombre
+        if (context.user.rol !== 'admin' && context.user.id !== usuarioId) {
+            throw new Error('Sin permiso');
         }
 
         const nuevoIntercambio = {
@@ -245,6 +266,20 @@ export const resolvers = {
         const resultado = await db.collection("intercambios")
             .insertOne(nuevoIntercambio);
 
+        // Notificar por Socket.IO (P4: tiempo real)
+        try {
+            const { getIO } = await import('./socket.js');
+            const io = getIO();
+            if (io) {
+                io.emit('intercambio:actualizado', {
+                    ...nuevoIntercambio,
+                    id: resultado.insertedId.toHexString()
+                });
+            }
+        } catch (e) {
+            console.warn('No se pudo emitir evento de socket:', e.message);
+        }
+
         return {
             ...nuevoIntercambio,
             id: resultado.insertedId.toHexString()
@@ -252,12 +287,22 @@ export const resolvers = {
     },
 
     actualizarIntercambio: async ({ id, tipo, titulo, email, fecha, descripcion, usuarioId }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
-        }
+        requireRole(context.user, ['admin', 'usuario']);
 
         if (!ObjectId.isValid(id) || !ObjectId.isValid(usuarioId)) {
             throw new Error("El identificador del intercambio o del autor no es válido.");
+        }
+
+        const db = getDB();
+        const identificador = new ObjectId(id);
+
+        // Un usuario normal solo puede editar sus propios intercambios
+        const intercambioExistente = await db.collection("intercambios").findOne({ _id: identificador });
+        if (!intercambioExistente) {
+            throw new Error("No existe un intercambio con ese identificador.");
+        }
+        if (context.user.rol !== 'admin' && context.user.id !== intercambioExistente.usuarioId) {
+            throw new Error('Sin permiso');
         }
 
         const datos = {
@@ -291,8 +336,6 @@ export const resolvers = {
             throw new Error("Introduce una fecha válida con formato YYYY-MM-DD.");
         }
 
-        const db = getDB();
-
         const autor = await db.collection("usuarios").findOne({
             _id: new ObjectId(datos.usuarioId)
         });
@@ -300,8 +343,6 @@ export const resolvers = {
         if (!autor) {
             throw new Error("No existe un usuario con el identificador del autor.");
         }
-
-        const identificador = new ObjectId(id);
 
         const resultado = await db.collection("intercambios").updateOne(
             { _id: identificador },
@@ -312,39 +353,58 @@ export const resolvers = {
             throw new Error("No existe un intercambio con ese identificador.");
         }
 
-        return {
-            ...datos,
-            id: identificador.toHexString()
-        };
+        const actualizado = { ...datos, id: identificador.toHexString() };
+
+        try {
+            const { getIO } = await import('./socket.js');
+            const io = getIO();
+            if (io) io.emit('intercambio:actualizado', actualizado);
+        } catch (e) {
+            console.warn('No se pudo emitir evento de socket:', e.message);
+        }
+
+        return actualizado;
     },
 
     borrarIntercambio: async ({ id }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
-        }
+        requireRole(context.user, ['admin', 'usuario']);
 
         if (!ObjectId.isValid(id)) {
             throw new Error("El identificador del intercambio no es válido.");
         }
 
         const db = getDB();
-        const resultado = await db.collection("intercambios").deleteOne({
-            _id: new ObjectId(id)
-        }); 
+        const identificador = new ObjectId(id);
 
-        if (resultado.deletedCount === 0) {
+        const intercambioExistente = await db.collection("intercambios").findOne({ _id: identificador });
+        if (!intercambioExistente) {
             throw new Error("No existe un intercambio con ese identificador.");
         }
+        if (context.user.rol !== 'admin' && context.user.id !== intercambioExistente.usuarioId) {
+            throw new Error('Sin permiso');
+        }
+
+        await db.collection("intercambios").deleteOne({ _id: identificador });
 
         // Borrado en cascada
         await db.collection("selecciones").deleteMany({ intercambioId: id });
+
+        try {
+            const { getIO } = await import('./socket.js');
+            const io = getIO();
+            if (io) io.emit('intercambio:actualizado', { id, eliminado: true });
+        } catch (e) {
+            console.warn('No se pudo emitir evento de socket:', e.message);
+        }
 
         return "Intercambio eliminado correctamente";
     },
 
     guardarSeleccion: async ({ usuarioId, intercambioId }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
+        requireRole(context.user, ['admin', 'usuario']);
+
+        if (context.user.rol !== 'admin' && context.user.id !== usuarioId) {
+            throw new Error('Sin permiso');
         }
 
         if (!ObjectId.isValid(usuarioId) || !ObjectId.isValid(intercambioId)) {
@@ -371,12 +431,22 @@ export const resolvers = {
             { upsert: true }
         );
 
+        try {
+            const { getIO } = await import('./socket.js');
+            const io = getIO();
+            if (io) io.emit('seleccion:actualizada', { usuarioId, intercambioId, accion: 'guardar' });
+        } catch (e) {
+            console.warn('No se pudo emitir evento de socket:', e.message);
+        }
+
         return true;
     },
 
     quitarDeSeleccion: async ({ usuarioId, intercambioId }, context) => {
-        if (!context || !context.user) {
-            throw new Error("No autorizado. Debes iniciar sesión para realizar esta acción.");
+        requireRole(context.user, ['admin', 'usuario']);
+
+        if (context.user.rol !== 'admin' && context.user.id !== usuarioId) {
+            throw new Error('Sin permiso');
         }
 
         if (!ObjectId.isValid(usuarioId) || !ObjectId.isValid(intercambioId)) {
@@ -390,6 +460,14 @@ export const resolvers = {
             intercambioId
         });
 
+        try {
+            const { getIO } = await import('./socket.js');
+            const io = getIO();
+            if (io) io.emit('seleccion:actualizada', { usuarioId, intercambioId, accion: 'quitar' });
+        } catch (e) {
+            console.warn('No se pudo emitir evento de socket:', e.message);
+        }
+
         return resultado.deletedCount === 1;
     },
 
@@ -397,19 +475,23 @@ export const resolvers = {
     // QUERIES (Lectura)
     // ==========================================
 
-    getUsuarios: async () => {
+    getUsuarios: async (_, context) => {
+        requireRole(context.user, ['admin']);
         const db = getDB();
         const usuarios = await db.collection("usuarios").find().toArray();
 
-        return usuarios.map(({ _id, ...datos }) => ({
+        return usuarios.map(({ _id, password, ...datos }) => ({
             ...datos,
-            id: _id.toHexString()
+            id: _id.toHexString(),
+            rol: datos.rol || 'usuario'
         }));
     },
 
-    getIntercambios: async () => {
+    getIntercambios: async (_, context) => {
+        requireRole(context.user, ['admin', 'usuario']);
         const db = getDB();
-        const intercambios = await db.collection("intercambios").find().toArray();
+        const filtro = context.user.rol === 'admin' ? {} : { usuarioId: context.user.id };
+        const intercambios = await db.collection("intercambios").find(filtro).toArray();
 
         return intercambios.map(({ _id, ...datos }) => ({
             ...datos,
@@ -417,7 +499,13 @@ export const resolvers = {
         }));
     },
 
-    obtenerSeleccion: async ({ usuarioId }) => {
+    obtenerSeleccion: async ({ usuarioId }, context) => {
+        requireRole(context.user, ['admin', 'usuario']);
+
+        if (context.user.rol !== 'admin' && context.user.id !== usuarioId) {
+            throw new Error('Sin permiso');
+        }
+
         if (!ObjectId.isValid(usuarioId)) {
             throw new Error("El identificador del usuario no es válido.");
         }
@@ -430,4 +518,5 @@ export const resolvers = {
         return selecciones.map((seleccion) => seleccion.intercambioId);
     }
 };
+
 

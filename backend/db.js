@@ -49,7 +49,7 @@ export async function conectarDB() {
                 rol: "admin"
             });
             console.log(`Usuario administrador creado: ${adminEmail} / admin123`);
-        } else if (!adminExistente.rol) {
+        } else if (adminExistente.rol !== "admin") {
             await db.collection("usuarios").updateOne(
                 { email: adminEmail },
                 { $set: { rol: "admin" } }

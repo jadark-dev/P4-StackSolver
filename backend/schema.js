@@ -1,4 +1,4 @@
-//El archivo schema.js se encarga de definirle a la API los datos que existen y que se puede hacer
+// El archivo schema.js se encarga de definirle a la API los datos que existen y que se puede hacer
 import { buildSchema } from "graphql";
 
 export const schema = buildSchema(`
@@ -9,6 +9,7 @@ export const schema = buildSchema(`
         id: ID!
         nombre: String!
         email: String!
+        rol: String!
     }
 
     type Intercambio {
@@ -41,11 +42,6 @@ export const schema = buildSchema(`
         antiguos
     }
 
-    type AuthPayload {
-        token: String!
-        usuario: Usuario!
-    }
-
     # Operaciones que nos permiten consultar datos
     type Query {
         getUsuarios: [Usuario]
@@ -62,11 +58,13 @@ export const schema = buildSchema(`
             porPagina: Int = 10
         ): PaginaIntercambios!
         resumenIntercambios: [ResumenTipo!]!
+        usuarioActivo: Usuario
     }
 
     # Operaciones para modificar los datos (CRUDs)
     type Mutation {
-        login(email: String!, password: String!): AuthPayload!
+        login(email: String!, password: String!): Usuario!
+        logout: Boolean!
         crearUsuario(nombre: String!, email: String!, password: String!): Usuario
         actualizarUsuario(id: ID!, nombre: String!, email: String!, password: String!): Usuario
         borrarUsuario(id: ID!): String
@@ -77,3 +75,4 @@ export const schema = buildSchema(`
         quitarDeSeleccion(usuarioId: ID!, intercambioId: ID!): Boolean!
     }
 `);
+
