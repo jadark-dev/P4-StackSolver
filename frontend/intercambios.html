@@ -21,6 +21,14 @@
         <a class="nav-link" href="intercambios.html">Intercambios</a>
         <a class="nav-link" href="alta_usuario.html">Alta Usuario</a>
         <span class="navbar-text fw-bold text-primary" id="usuarioActivo">-no login-</span>
+        <button
+            type="button"
+            id="cerrar-sesion"
+            class="btn btn-outline-secondary btn-sm"
+            hidden
+        >
+            Cerrar sesión
+        </button>
     </nav>
     
     <header class="container py-4">
@@ -73,6 +81,10 @@
                 </div>
 
                 <button type="submit" class="btn btn-primary">Publicar intercambio</button>
+                <button type="button" id="cancelar-edicion"
+                        class="btn btn-secondary mt-2" hidden>
+                    Cancelar edición
+                </button>
             </form>
         </section>
 
@@ -103,5 +115,6 @@
     </main>
 
     <script type="module" src="./int_3_intercambios.js"></script>
+    <script type="module" src="./navegacion.js"></script>
 </body>
 </html>

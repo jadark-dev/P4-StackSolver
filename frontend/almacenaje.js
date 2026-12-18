@@ -1,197 +1,230 @@
-//GESTIÓN DE USUARIOS (LocalStorage)
+import { consultarGraphQL } from "./api.js";
 
-export function obtenerUsuarios() {
-    const usuariosJSON = localStorage.getItem('usuarios');
-    return usuariosJSON ? JSON.parse(usuariosJSON) : [];
+export {
+    obtenerUsuarioActivo,
+    cerrarSesion
+} from "./sesion.js";
+
+//GESTIÓN DE USUARIOS (GraphQL)
+export async function obtenerUsuarios() {
+    const datos = await consultarGraphQL(`
+        query {
+            getUsuarios {
+                id
+                nombre
+                email
+                rol
+            }
+        }
+    `);
+
+    return datos.getUsuarios;
 }
 
-export function guardarUsuarios(usuarios) {
-    localStorage.setItem('usuarios', JSON.stringify(usuarios));
+export async function altaUsuario(nombre, email, password, rol = "usuario") {
+    const datos = await consultarGraphQL(`
+        mutation CrearUsuario(
+            $nombre: String!,
+            $email: String!,
+            $password: String!,
+            $rol: Rol!
+        ) {
+            crearUsuario(
+                nombre: $nombre,
+                email: $email,
+                password: $password,
+                rol: $rol
+            ) {
+                id
+                nombre
+                email
+                rol
+            }
+        }
+    `, { nombre, email, password, rol });
+
+    return datos.crearUsuario;
 }
 
-export function altaUsuario(nombre, email, password) {
-    const usuarios = obtenerUsuarios();
-
-    //Comprobamos si existe el email
-    const existe = usuarios.some(u => u.email.toLowerCase() === email.toLowerCase());
-    if (existe) {
-        return { exito: false, mensaje: "El email ya está registrado"};
-    }
-
-    const nuevoUsuario = {
-        id: Date.now(), //Utilizamos la fecha actual para generar un ID único
-        nombre: nombre,
-        email: email,
-        password: password
+export async function actualizarUsuario(id, cambios) {
+    const variables = {
+        id,
+        nombre: cambios.nombre.trim(),
+        email: cambios.email.trim()
     };
 
-    usuarios.push(nuevoUsuario);
-    guardarUsuarios(usuarios);
-
-    return { exito: true, mensaje: "Usuario registrado correctamente"};
-}
-
-export function borrarUsuario(id) {
-    let usuarios = obtenerUsuarios();
-    usuarios = usuarios.filter(u => u.id !== id);
-    guardarUsuarios(usuarios);
-}
-
-//-----------------------------------------------------------------------------------
-//GESTIÓN DE SESIÓN (login)
-
-export function loguearUsuario(email, password) {
-    const usuarios = obtenerUsuarios();
-
-    //Busca al usuario que coincida con el email y contraseña
-    const usuarioEncontrado = usuarios.find(
-        u => u.email.toLowerCase() === email.toLowerCase() && u.password === password
-    );
-
-    if (usuarioEncontrado) {
-        //Guardamos al usuario en el LocalStorage
-        localStorage.setItem('usuarioLogueado', JSON.stringify(usuarioEncontrado));
-
-        return { exito: true, usuario: usuarioEncontrado};
-    } else {
-        return { exito: false, mensaje: "Credenciales incorrectas"};
+    if (cambios.password) {
+        variables.password = cambios.password;
     }
+
+    if (cambios.rol) {
+        variables.rol = cambios.rol;
+    }
+
+    const datos = await consultarGraphQL(`
+        mutation ActualizarUsuario(
+            $id: ID!,
+            $nombre: String!,
+            $email: String!,
+            $password: String,
+            $rol: Rol
+        ) {
+            actualizarUsuario(
+                id: $id,
+                nombre: $nombre,
+                email: $email,
+                password: $password,
+                rol: $rol
+            ) {
+                id
+                nombre
+                email
+                rol
+            }
+        }
+    `, variables);
+
+    return datos.actualizarUsuario;
 }
 
-export function obtenerUsuarioActivo() {
-    const usuarioJSON = localStorage.getItem('usuarioLogueado');
-    return usuarioJSON ? JSON.parse(usuarioJSON) : null;
+export async function borrarUsuario(id) {
+    const datos = await consultarGraphQL(`
+        mutation BorrarUsuario($id: ID!) {
+            borrarUsuario(id: $id)
+        }
+    `, { id });
+
+    return datos.borrarUsuario;
 }
 
-export function cerrarSesion() {
-    localStorage.removeItem('usuarioLogueado');
-}
 //------------------------------------------------------------------------------------------------
-//MÓDULO DE ALMACENAJE (IndexedDB - Intercambios)
+// INTERCAMBIOS Y SELECCIONES MEDIANTE GRAPHQL
 
-const DB_NAME = "StackSolverDB";
-const DB_VERSION = 4;
-const STORE_NAME = "intercambios";
+const camposIntercambio = `
+    id
+    tipo
+    titulo
+    email
+    fecha
+    descripcion
+    autor { id nombre }
+    totalSelecciones
+`;
 
-//1. Función para conectar con la base de datos
-export function abrirDB() {
-    return new Promise((resolve, reject) => {
-        
-        //Abrimos la base de datos
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-        //Si la base de datos es nueva o cambia de version, creamos el "almacen"/tabla
-        request.onupgradeneeded = (event) => {
-            const db = event.target.result;
-
-            if (!db.objectStoreNames.contains(STORE_NAME)) {
-                db.createObjectStore(STORE_NAME, {
-                    keyPath: "id",
-                    autoIncrement: true
-                });
-            }
-
-            if (!db.objectStoreNames.contains("selecciones")) {
-                db.createObjectStore("selecciones", {
-                    keyPath: ["usuario", "intercambioId"]
-                });
-            }
-        };
-
-        request.onsuccess = (event) => {
-            resolve(event.target.result);
-        };
-
-        request.onerror = (event) => {
-            reject("Error al abrir IndexedDB " + event.target.errorCode);
-        };
-    });
-}
-
-//2. Guardar un intercambio nuevo
-export async function guardarIntercambio(intercambio) {
-    const db = await abrirDB();
-    return new Promise((resolve, reject) => {
-
-        //Abrimos una transacción de escritura
-        const transaction = db.transaction([STORE_NAME], "readwrite");
-        const store = transaction.objectStore(STORE_NAME);
-
-        //Añadimos el intercambio
-        const request = store.add(intercambio);
-
-        request.onsuccess = () => resolve(true);
-        request.onerror = () => reject("Error al guardar el intercambio");
-    });
-}
-
-//3.Obtener todos los intercambios
 export async function obtenerIntercambios() {
-    const db = await abrirDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction([STORE_NAME], "readonly");
-        const store = transaction.objectStore(STORE_NAME);
-        const request = store.getAll(); //Obtenemos todos los registros de intercambios
+    const datos = await consultarGraphQL(`
+        query {
+            getIntercambios {
+                ${camposIntercambio}
+            }
+        }
+    `);
 
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject("Error al obtener los intercambios");
-    });
-    
+    return datos.getIntercambios;
 }
 
-//4.Borrar intercambios por su ID
+export async function obtenerIntercambiosGestion() {
+    const datos = await consultarGraphQL(`
+        query {
+            gestionIntercambios {
+                ${camposIntercambio}
+            }
+        }
+    `);
+
+    return datos.gestionIntercambios;
+}
+
+export async function guardarIntercambio(intercambio) {
+    const { tipo, titulo, email, fecha, descripcion } = intercambio;
+
+    const datos = await consultarGraphQL(`
+        mutation CrearIntercambio(
+            $tipo: TipoIntercambio!,
+            $titulo: String!,
+            $email: String!,
+            $fecha: String!,
+            $descripcion: String!
+        ) {
+            crearIntercambio(
+                tipo: $tipo,
+                titulo: $titulo,
+                email: $email,
+                fecha: $fecha,
+                descripcion: $descripcion
+            ) {
+                ${camposIntercambio}
+            }
+        }
+    `, { tipo, titulo, email, fecha, descripcion });
+
+    return datos.crearIntercambio;
+}
+
+export async function actualizarIntercambio(id, intercambio) {
+    const { tipo, titulo, email, fecha, descripcion } = intercambio;
+
+    const datos = await consultarGraphQL(`
+        mutation ActualizarIntercambio(
+            $id: ID!,
+            $tipo: TipoIntercambio!,
+            $titulo: String!,
+            $email: String!,
+            $fecha: String!,
+            $descripcion: String!
+        ) {
+            actualizarIntercambio(
+                id: $id,
+                tipo: $tipo,
+                titulo: $titulo,
+                email: $email,
+                fecha: $fecha,
+                descripcion: $descripcion
+            ) {
+                ${camposIntercambio}
+            }
+        }
+    `, { id, tipo, titulo, email, fecha, descripcion });
+
+    return datos.actualizarIntercambio;
+}
+
 export async function borrarIntercambio(id) {
-    const db = await abrirDB();
-    return new Promise((resolve, reject) => {
-        const transaction = db.transaction([STORE_NAME], "readwrite");
-        const store = transaction.objectStore(STORE_NAME);
-        const request = store.delete(id);
+    const datos = await consultarGraphQL(`
+        mutation BorrarIntercambio($id: ID!) {
+            borrarIntercambio(id: $id)
+        }
+    `, { id });
 
-        request.onsuccess = () => resolve(true);
-        request.onerror = () => reject("Error al borrar el intercambio");
-    });
-    
+    return datos.borrarIntercambio;
 }
 
-export async function obtenerSeleccion(usuario) {
-    const db = await abrirDB();
+export async function obtenerSeleccion() {
+    const datos = await consultarGraphQL(`
+        query {
+            obtenerSeleccion
+        }
+    `);
 
-    return new Promise((resolve, reject) => {
-        const transaccion = db.transaction("selecciones", "readonly");
-        const peticion = transaccion.objectStore("selecciones").getAll();
-
-        peticion.onsuccess = () => {
-            const ids = peticion.result
-                .filter((registro) => registro.usuario === usuario)
-                .map((registro) => registro.intercambioId);
-
-            resolve(ids);
-        };
-
-        peticion.onerror = () => reject(peticion.error);
-    });
+    return datos.obtenerSeleccion;
 }
 
-export async function guardarSeleccion(usuario, intercambioId) {
-    const db = await abrirDB();
+export async function guardarSeleccion(intercambioId) {
+    const datos = await consultarGraphQL(`
+        mutation GuardarSeleccion($intercambioId: ID!) {
+            guardarSeleccion(intercambioId: $intercambioId)
+        }
+    `, { intercambioId });
 
-    return new Promise((resolve, reject) => {
-        const transaccion = db.transaction("selecciones", "readwrite");
-        transaccion.oncomplete = () => resolve();
-        transaccion.onabort = () => reject(transaccion.error);
-
-        transaccion.objectStore("selecciones").put({ usuario, intercambioId });
-    });
+    return datos.guardarSeleccion;
 }
 
-export async function quitarDeSeleccion(usuario, intercambioId) {
-    const db = await abrirDB();
+export async function quitarDeSeleccion(intercambioId) {
+    const datos = await consultarGraphQL(`
+        mutation QuitarSeleccion($intercambioId: ID!) {
+            quitarDeSeleccion(intercambioId: $intercambioId)
+        }
+    `, { intercambioId });
 
-    return new Promise((resolve, reject) => {
-        const transaccion = db.transaction("selecciones", "readwrite");
-        transaccion.oncomplete = () => resolve();
-        transaccion.onabort = () => reject(transaccion.error);
-
-        transaccion.objectStore("selecciones").delete([usuario, intercambioId]);
-    });
+    return datos.quitarDeSeleccion;
 }

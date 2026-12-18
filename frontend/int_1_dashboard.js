@@ -1,6 +1,5 @@
 import {
     obtenerIntercambios,
-    obtenerUsuarios,
     obtenerUsuarioActivo,
     obtenerSeleccion,
     guardarSeleccion,
@@ -9,11 +8,28 @@ import {
 
 document.addEventListener('DOMContentLoaded', async () => {
     //Actualizamos el nombre en la barra superior
-    const usuarioActivo = obtenerUsuarioActivo();
-    const claveSeleccion = usuarioActivo?.email.toLowerCase() ?? "invitado";
-    const spanUsuario = document.getElementById('usuarioActivo');
-    if (usuarioActivo && spanUsuario) {
-        spanUsuario.textContent = usuarioActivo.nombre;
+    function gestionarError(error) {
+        if (error.code === "NO_AUTENTICADO") {
+            window.location.href = "login.html";
+            return;
+        }
+
+        alert(error.message);
+    }
+
+    try {
+        const usuarioActivo = await obtenerUsuarioActivo();
+
+        if (!usuarioActivo) {
+            window.location.href = "login.html";
+            return;
+        }
+
+        document.getElementById("usuarioActivo").textContent =
+            usuarioActivo.nombre;
+    } catch (error) {
+        gestionarError(error);
+        return;
     }
     
     
@@ -34,14 +50,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (!tarjeta || tarjeta.parentElement !== listado) return;
 
-        const intercambioId = Number(tarjeta.dataset.intercambioId);
+        const intercambioId = tarjeta.dataset.intercambioId;
 
         try {
-            await guardarSeleccion(claveSeleccion, intercambioId);
-            seleccion.append(tarjeta);
+            await guardarSeleccion(intercambioId);
+            await actualizarDashboard();
         } catch (error) {
             console.error("Error al guardar la selección:", error);
-            alert("No se ha podido guardar la selección.");
+            gestionarError(error);
         }
     });
 
@@ -57,28 +73,32 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (!tarjeta || tarjeta.parentElement !== seleccion) return;
 
-        const intercambioId = Number(tarjeta.dataset.intercambioId);
+        const intercambioId = tarjeta.dataset.intercambioId;
 
         try {
-            await quitarDeSeleccion(claveSeleccion, intercambioId);
-            listado.append(tarjeta);
+            await quitarDeSeleccion(intercambioId);
+            await actualizarDashboard();
         } catch (error) {
             console.error("Error al quitar la selección:", error);
-            alert("No se ha podido devolver la tarjeta al listado.");
+            gestionarError(error);
         }
     });
 
+    async function actualizarDashboard() {
     //1.Obtenemos los datos almacenados en arrays
     let intercambios = [];
-    let usuarios = [];
     let idsSeleccionados = [];
 
     try {
         intercambios = await obtenerIntercambios();
-        idsSeleccionados = await obtenerSeleccion(claveSeleccion);
-        usuarios = await obtenerUsuarios();
+        idsSeleccionados = await obtenerSeleccion();
+        listado.replaceChildren();
+        seleccion.replaceChildren();
     } catch (error) {
-        console.log("Error al cargar datos de la base de datos.");
+        console.error("Error al cargar el dashboard:", error);
+        listado.textContent = "No se han podido cargar los intercambios.";
+        gestionarError(error);
+        return;
     }
 
     //2.Si no hay intercambios se muestra un mensaje
@@ -126,13 +146,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? `${intercambio.descripcion.slice(0, 120)}…`
         : intercambio.descripcion;
 
-    const autor = usuarios.find(u => u.id === intercambio.usuarioId);
+    const autor = intercambio.autor;
 
     const pie = document.createElement("div");
     pie.className = "tarjeta-footer";
     pie.textContent = `Publicado por: ${autor ? autor.nombre : "Usuario no disponible"}`;
 
-    contenido.append(tipo, titulo, fecha, descripcion);
+    const totalSelecciones = document.createElement("p");
+    totalSelecciones.textContent =
+        `Selecciones: ${intercambio.totalSelecciones}`;
+
+    contenido.append(tipo, titulo, fecha, descripcion, totalSelecciones);
     tarjeta.append(contenido, pie);
     if (idsSeleccionados.includes(intercambio.id)) {
         seleccion.append(tarjeta);
@@ -140,6 +164,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         listado.append(tarjeta);
     }
     });
+}
+
+await actualizarDashboard();
+
+if (typeof window.io === "function") {
+    const socket = window.io();
+
+    let actualizando = false;
+    let pendiente = false;
+
+    async function refrescarPorEvento() {
+        pendiente = true;
+
+        if (actualizando) return;
+
+        actualizando = true;
+
+        try {
+            while (pendiente) {
+                pendiente = false;
+                await actualizarDashboard();
+            }
+        } finally {
+            actualizando = false;
+        }
+    }
+
+    const eventos = [
+        "connect",
+        "intercambio:creado",
+        "intercambio:actualizado",
+        "intercambio:borrado",
+        "seleccion:total",
+        "seleccion:propia"
+    ];
+
+    eventos.forEach((evento) => {
+        socket.on(evento, refrescarPorEvento);
+    });
+
+    socket.on("connect_error", (error) => {
+        console.error("No se pudo conectar con Socket.IO:", error.message);
+    });
+
+    window.addEventListener("pagehide", () => {
+        socket.disconnect();
+    }, { once: true });
+} else {
+    console.warn("El cliente de Socket.IO no está disponible.");
+}
 
 });
-

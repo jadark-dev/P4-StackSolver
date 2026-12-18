@@ -1,46 +1,52 @@
 import {
-    loguearUsuario as autenticarUsuario,
     obtenerUsuarioActivo,
-    cerrarSesion
-} from "./almacenaje.js";
+    iniciarSesion
+} from "./sesion.js";
 
-function mostrarUsuarioActivo() {
+function mostrarUsuarioActivo(usuario) {
     const indicador = document.getElementById("usuarioActivo");
-    const usuario = obtenerUsuarioActivo();
-
     indicador.textContent = usuario?.nombre ?? "-no login-";
 }
 
-function loguearUsuario(email, password) {
-    const resultado = autenticarUsuario(email, password);
-    const mensaje = document.getElementById("mensaje");
-
-    if (!resultado.exito) {
-        cerrarSesion();
-        mostrarUsuarioActivo();
-
-        mensaje.className = "mt-3 text-center text-danger fw-bold";
-        mensaje.textContent = resultado.mensaje;
-        alert(resultado.mensaje);
-        return;
-    }
-
-    mostrarUsuarioActivo();
-    alert(`Inicio de sesión exitoso. Bienvenido/a ${resultado.usuario.nombre}`);
-    window.location.href = "index.html";
-}
-
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
     const formulario = document.getElementById("loginForm");
+    const mensaje = document.getElementById("mensaje");
+    const boton = formulario.querySelector('button[type="submit"]');
 
-    mostrarUsuarioActivo();
+    mostrarUsuarioActivo(null);
 
-    formulario.addEventListener("submit", (evento) => {
+    formulario.addEventListener("submit", async (evento) => {
         evento.preventDefault();
 
         const email = document.getElementById("email").value.trim();
         const password = document.getElementById("password").value;
 
-        loguearUsuario(email, password);
+        boton.disabled = true;
+        mensaje.className = "mt-3 text-center text-muted";
+        mensaje.textContent = "Iniciando sesión…";
+
+        try {
+            const usuario = await iniciarSesion(email, password);
+
+            if (!usuario) {
+                throw new Error("No se ha recibido el usuario de la sesión.");
+            }
+
+            mostrarUsuarioActivo(usuario);
+            window.location.href = "index.html";
+        } catch (error) {
+            mensaje.className = "mt-3 text-center text-danger";
+            mensaje.textContent = error.message;
+        } finally {
+            boton.disabled = false;
+        }
     });
+
+    try {
+        const usuario = await obtenerUsuarioActivo();
+        mostrarUsuarioActivo(usuario);
+    } catch (error) {
+        mensaje.className = "mt-3 text-center text-danger";
+        mensaje.textContent = error.message;
+    }
 });

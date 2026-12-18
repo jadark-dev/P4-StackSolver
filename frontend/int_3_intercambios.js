@@ -1,16 +1,51 @@
-import { guardarIntercambio, obtenerIntercambios, borrarIntercambio, obtenerUsuarioActivo } from "./almacenaje.js";
+import {
+    guardarIntercambio,
+    obtenerIntercambiosGestion,
+    borrarIntercambio,
+    obtenerUsuarioActivo
+} from "./almacenaje.js";
 
-document.addEventListener('DOMContentLoaded', () => {
-    //Actualizamos el nombre en la barra superior
-    const usuarioActivo = obtenerUsuarioActivo();
-    const spanUsuario = document.getElementById('usuarioActivo');
-    if (usuarioActivo && spanUsuario) {
-        spanUsuario.textContent = usuarioActivo.nombre;
+document.addEventListener("DOMContentLoaded", async () => {
+    function gestionarError(error) {
+        if (error.code === "NO_AUTENTICADO") {
+            window.location.href = "login.html";
+            return;
+        }
+
+        alert(error.message);
+    }
+
+    try {
+        const usuarioActivo = await obtenerUsuarioActivo();
+
+        if (!usuarioActivo) {
+            window.location.href = "login.html";
+            return;
+        }
+
+        document.getElementById("usuarioActivo").textContent =
+            usuarioActivo.nombre;
+    } catch (error) {
+        gestionarError(error);
+        return;
     }
 
 
     const formulario = document.querySelector("#form-intercambio");
     const listado = document.querySelector("#listado-intercambios");
+
+    let intercambioEditando = null;
+    const botonGuardar = formulario.querySelector('button[type="submit"]');
+    const cancelarEdicion = document.getElementById("cancelar-edicion");
+
+    function terminarEdicion() {
+        intercambioEditando = null;
+        formulario.reset();
+        botonGuardar.textContent = "Publicar intercambio";
+        cancelarEdicion.hidden = true;
+    }
+
+    cancelarEdicion.addEventListener("click", terminarEdicion);
 
     // FUNCIÓN PARA MOSTRAR EL GRÁFICO
     function dibujarGrafico(intercambios) {
@@ -66,7 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mostrarMensajeTabla("Cargando intercambios...");
 
         try {
-            const intercambios = await obtenerIntercambios();
+            const intercambios = await obtenerIntercambiosGestion();
             dibujarGrafico(intercambios);
 
             if (intercambios.length === 0) {
@@ -107,17 +142,36 @@ document.addEventListener('DOMContentLoaded', () => {
                         await mostrarIntercambios();
                     } catch (error) {
                         console.error("Error al eliminar el intercambio:", error);
-                        alert("No se ha podido eliminar el intercambio.");
+                        gestionarError(error);
                     }
                 });
 
-                acciones.append(botonEliminar);
+                const botonEditar = document.createElement("button");
+                botonEditar.type = "button";
+                botonEditar.className = "btn btn-primary btn-sm me-2";
+                botonEditar.textContent = "Editar";
+
+                botonEditar.addEventListener("click", () => {
+                    intercambioEditando = intercambio;
+
+                    ["tipo", "titulo", "email", "fecha", "descripcion"].forEach((campo) => {
+                        formulario.elements.namedItem(campo).value = intercambio[campo];
+                    });
+
+                    botonGuardar.textContent = "Guardar cambios";
+                    cancelarEdicion.hidden = false;
+                    formulario.elements.namedItem("titulo").focus();
+                });
+
+                acciones.append(botonEditar, botonEliminar);
+
                 fila.append(acciones);
                 listado.append(fila);
             });
         } catch (error) {
             console.error("Error al cargar los intercambios:", error);
             mostrarMensajeTabla("No se han podido cargar los intercambios.");
+            gestionarError(error);
         }
     }
     
@@ -140,27 +194,42 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            const usuarioActivo = obtenerUsuarioActivo();
-            const idAutor = usuarioActivo ? usuarioActivo.id : 1;
-
             const nuevoIntercambio = {
-                tipo: tipo,
-                email: email,
-                fecha: fecha,
-                titulo: titulo,
-                descripcion: descripcion,
-                usuarioId: idAutor
+                tipo,
+                email,
+                fecha,
+                titulo,
+                descripcion
             };
 
+            const editando = intercambioEditando;
+
+            const controles = [...document.querySelectorAll("input, select, textarea, button")];
+            const estados = controles.map((control) => control.disabled);
+            controles.forEach((control) => { control.disabled = true; });
+
             try {
-                await guardarIntercambio(nuevoIntercambio);
-                formulario.reset();
-                mostrarIntercambios();
-                alert("Intercambio publicado con éxito.");
+                if (editando) {
+                    await actualizarIntercambio(editando.id, nuevoIntercambio);
+                } else {
+                    await guardarIntercambio(nuevoIntercambio);
+                }
             } catch (error) {
-                console.log("Error al guardar:", error);
-                alert("Hubo un error al guardar el intercambio.");
+                console.error("Error al guardar:", error);
+                gestionarError(error);
+                return;
+            } finally {
+                controles.forEach((control, indice) => {
+                    control.disabled = estados[indice];
+                });
             }
+
+            terminarEdicion();
+            alert(editando
+                ? "Intercambio actualizado correctamente."
+                : "Intercambio publicado correctamente.");
+
+            await mostrarIntercambios();
         });
     }
 });
