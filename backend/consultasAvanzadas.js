@@ -1,146 +1,95 @@
-//consultasAvanzadas.js: consultas con filtros, paginación, $lookup y $group.
-//Se añaden a los resolvers en resolvers.js con "...consultasAvanzadas".
+//consultasAvanzadas.js: lecturas de intercambios con agregaciones ($match, $facet, $lookup, $group)
 
-import { getDB } from './db.js';
-import { ObjectId} from 'mongodb';
+import mongoose from 'mongoose';
+import { ErrorApi } from './errores.js';
+import { exigirPermiso } from './auth/permisos.js';
+import { Intercambio, TIPOS } from './modelos/Intercambio.js';
+import { esFechaReal } from './modelos/validaciones.js';
 
-const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_POR_PAGINA = 50;
 
-/**
-Hace que los caracteres especiales de las expresiones se busquen tal cual y no rompan la consulta
-@param {string} texto - Texto escrito por el usuario
-@returns {string} Texto seguro para usar en $regex
-*/
-function escaparRegex(texto) {
-    return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+//Los caracteres especiales de las expresiones regulares se buscan tal cual
+const escaparRegex = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+//aggregate() no convierte los tipos como hace find(): el id hay que convertirlo a mano
+export function aObjectId(id) {
+    if (!mongoose.isObjectIdOrHexString(id)) {
+        throw new ErrorApi('DATOS_INVALIDOS', 'El identificador no es válido.');
+    }
+    return new mongoose.Types.ObjectId(id);
 }
+
+//Etapas que añaden el autor (solo su nombre) y cuántas veces se ha seleccionado
+const COMPLETAR = [
+    { $lookup: { from: 'usuarios', localField: 'usuarioId', foreignField: '_id', pipeline: [{ $project: { nombre: 1 } }], as: 'autor' } },
+    { $unwind: { path: '$autor', preserveNullAndEmptyArrays: true } },
+    { $lookup: { from: 'selecciones', localField: '_id', foreignField: 'intercambioId', as: 'selecciones' } },
+    { $set: { totalSelecciones: { $size: '$selecciones' } } },
+    { $unset: 'selecciones' }
+];
+
+//De documento de MongoDB a tipo Intercambio de GraphQL
+function formatear({ _id, autor, ...datos }) {
+    return { ...datos, id: String(_id), autor: autor ? { id: String(autor._id), nombre: autor.nombre } : null };
+}
+
 /**
-Convierte un intercambio de MongoDB al formato del esquema GraphQL.
-@param {object} doc - Documento de la colección intercambios
-@returns {object} Intercambio con id en texto y el autor sin contraseña
-*/
-function formatearIntercambio({ _id, autor, ...datos }) {
-    return {
-        ...datos,
-        id: _id.toHexString(),
-        autor: autor ? { id: autor._id.toHexString(), nombre: autor.nombre, email: autor.email } : null
-    };
+ * Lista completa de intercambios que cumplen un filtro, los más recientes primero.
+ * @param {object} [filtro]
+ */
+export async function listarIntercambios(filtro = {}) {
+    const docs = await Intercambio.aggregate([{ $match: filtro }, { $sort: { fecha: -1, _id: -1 } }, ...COMPLETAR]);
+    return docs.map(formatear);
+}
+
+/** Un intercambio con autor y total: es lo que devuelven las mutaciones y los eventos */
+export async function intercambioCompleto(id) {
+    const [intercambio] = await listarIntercambios({ _id: aObjectId(id) });
+    return intercambio;
 }
 
 export const consultasAvanzadas = {
 
-     /**
-     Busca intercambios con filtros opcionales, ordenados por fecha y paginados.
-     Incluye los datos del autor con $lookup.
-     @param {object} args
-     @param {string} [args.tipo] - 'oferta' o 'peticion'.
-     @param {string} [args.texto] - Texto a buscar en el título o la descripción.
-     @param {string} [args.desde] - Fecha mínima (AAAA-MM-DD).
-     @param {string} [args.hasta] - Fecha máxima (AAAA-MM-DD).
-     @param {string} [args.usuarioId] - Solo los intercambios de este usuario.
-     @param {string} [args.orden] - 'recientes' (por defecto) o 'antiguos'.
-     @param {number} [args.pagina] - Número de página, empezando en 1.
-     @param {number} [args.porPagina] - Resultados por página (máximo 50).
-     @returns {Promise<object>} Página con los intercambios y los datos de paginación.
-     */
-    buscarIntercambios: async ({ tipo, texto, desde, hasta, usuarioId, orden, pagina, porPagina }) => {
-        // 1. Validar la paginación
-        if (pagina < 1) {
-            throw new Error('La página debe ser 1 o mayor.');
-        }
+    /** Búsqueda con filtros opcionales, ordenada por fecha y paginada */
+    buscarIntercambios: async ({ tipo, texto, desde, hasta, usuarioId, orden, pagina, porPagina }, context) => {
+        exigirPermiso(context, 'intercambio:ver');
+
+        if (pagina < 1) throw new ErrorApi('DATOS_INVALIDOS', 'La página debe ser 1 o mayor.');
         if (porPagina < 1 || porPagina > MAX_POR_PAGINA) {
-            throw new Error(`porPagina debe estar entre 1 y ${MAX_POR_PAGINA}.`);
+            throw new ErrorApi('DATOS_INVALIDOS', `porPagina debe estar entre 1 y ${MAX_POR_PAGINA}.`);
         }
 
-        // 2. Construir el filtro: solo se añaden los criterios que lleguen
+        //Solo se añaden al filtro los criterios que llegan
         const filtro = {};
-
-        if (tipo) {
-            if (!['oferta', 'peticion'].includes(tipo)) {
-                throw new Error("El tipo debe ser 'oferta' o 'peticion'.");
-            }
-
-            filtro.tipo = tipo;
-        }
-
-        if (usuarioId) {
-            if (!ObjectId.isValid(usuarioId)) {
-                throw new Error('El identificador del usuario no es válido.');
-            }
-
-            filtro.usuarioId = usuarioId;
-        }
-
-        if (texto && texto.trim()) {
-
-            // $regex con la opción "i" busca el texto sin distinguir mayúsculas
+        if (tipo && TIPOS.includes(tipo)) filtro.tipo = tipo;
+        if (usuarioId) filtro.usuarioId = aObjectId(usuarioId);
+        if (texto?.trim()) {
             const busqueda = { $regex: escaparRegex(texto.trim()), $options: 'i' };
-            // $or basta con que aparezca en el título o en la descripción
             filtro.$or = [{ titulo: busqueda }, { descripcion: busqueda }];
         }
-
-        if (desde || hasta) {
-            filtro.fecha = {};
-            if (desde) {
-                if(!PATRON_FECHA.test(desde)) throw new Error('"desde" debe tener formato AAAA-MM-DD.');
-                filtro.fecha.$gte = desde;
-            }
-
-            if(hasta) {
-                if(!PATRON_FECHA.test(hasta)) throw new Error('"hasta" debe de tener el formato AAAA-MM-DD');
-                filtro.fecha.$lte = hasta;
-            }
+        for (const [nombre, valor, operador] of [['desde', desde, '$gte'], ['hasta', hasta, '$lte']]) {
+            if (!valor) continue;
+            if (!esFechaReal(valor)) throw new ErrorApi('DATOS_INVALIDOS', `"${nombre}" debe tener formato AAAA-MM-DD.`);
+            filtro.fecha = { ...filtro.fecha, [operador]: valor };
         }
 
-        // 3. Orden: 1 = ascendente, -1 = descendente.
-        // El _id desempata fechas iguales
         const sentido = orden === 'antiguos' ? 1 : -1;
 
-        // 4. Pipeline de agregación hace que los documentos pasen por cada etapa en orden
-        /*
-         * $match: filtra los intercambios con los criterios del paso 2
-         * $sort: ordena por fechas
-         * $facet: hace dos cálculos a la vez sobre los mismos resultados
-         * total: $count cuenta cuántos intercambios cumplen el requisito
-         * items: la página perdida:
-         *      $skip: se salta los de las páginas anteriores
-         *      $limit se queda solo con los de esta página
-         *      $lookup es el "JOIN" de MongoDB: Trae el autor de la colección
-         * $lookup devuelve un Array y $unwind lo convierte en un solo objeto
-         */
-        const db = getDB();
-        const [resultado] = await db.collection('intercambios').aggregate([
+        //$facet calcula a la vez el total y la página pedida
+        const [resultado] = await Intercambio.aggregate([
             { $match: filtro },
             { $sort: { fecha: sentido, _id: sentido } },
             {
                 $facet: {
                     total: [{ $count: 'n' }],
-                    items: [
-                        { $skip: (pagina - 1) * porPagina },
-                        { $limit: porPagina },
-                        {
-                            $lookup: {
-                                from: 'usuarios',
-                                let: { autorId: { $convert: { input: '$usuarioId', to: 'objectId', onError: null, onNull: null }}},
-                                pipeline: [
-                                    { $match: { $expr: { $eq: ['$_id', '$$autorId'] } } },
-                                    { $project: { password: 0 } }
-                                ],
-                                as: 'autor'
-                            }
-                        },
-
-                        { $unwind: { path: '$autor', preserveNullAndEmptyArrays: true } }
-                    ]
+                    items: [{ $skip: (pagina - 1) * porPagina }, { $limit: porPagina }, ...COMPLETAR]
                 }
             }
-        ]).toArray();
+        ]);
 
-        const total = resultado.total.length > 0 ? resultado.total[0].n : 0;
-
+        const total = resultado.total[0]?.n ?? 0;
         return {
-            items: resultado.items.map(formatearIntercambio),
+            items: resultado.items.map(formatear),
             total,
             pagina,
             porPagina,
@@ -148,27 +97,14 @@ export const consultasAvanzadas = {
         };
     },
 
-    resumenIntercambios: async () => {
-        const db = getDB();
-        const grupos = await db.collection('intercambios').aggregate([
-            /**
-             * Estaadísticas de intercambios agrupadas por tipo, con $group.
-             * @returns {Promise<Array>{tipo: string, total: number, ultimaFecha: string}>>}
-             */
-            {
-                $group: {
-                    _id: '$tipo',
-                    total: { $sum: 1 },
-                    ultimaFecha: { $max: '$fecha' }
-                }
-            },
-            { $sort: { _id: 1 } }
-        ]).toArray();
+    /** Cuántos intercambios hay de cada tipo y la fecha del último */
+    resumenIntercambios: async (_args, context) => {
+        exigirPermiso(context, 'intercambio:ver');
 
-        return grupos.map((grupo) => ({
-            tipo: grupo._id,
-            total: grupo.total,
-            ultimaFecha: grupo.ultimaFecha
-        }));
+        const grupos = await Intercambio.aggregate([
+            { $group: { _id: '$tipo', total: { $sum: 1 }, ultimaFecha: { $max: '$fecha' } } },
+            { $sort: { _id: 1 } }
+        ]);
+        return grupos.map(({ _id, ...resto }) => ({ tipo: _id, ...resto }));
     }
 };
