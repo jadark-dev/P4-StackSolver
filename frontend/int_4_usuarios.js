@@ -14,6 +14,21 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     let usuarioActivo = null;
 
+    let usuarioEditando = null;
+    const cancelarEdicion = document.getElementById("cancelar-edicion");
+    const campoPassword = formulario.elements.namedItem("password");
+
+    function terminarEdicion() {
+        usuarioEditando = null;
+        formulario.reset();
+        campoPassword.required = true;
+        campoPassword.placeholder = "";
+        botonAlta.textContent = "Registrar usuario";
+        cancelarEdicion.hidden = true;
+    }
+
+    cancelarEdicion.addEventListener("click", terminarEdicion);
+
     function mostrarError(error) {
         if (error.code === "NO_AUTENTICADO") {
             window.location.href = "login.html";
@@ -81,7 +96,27 @@ document.addEventListener("DOMContentLoaded", async () => {
                 }
             });
 
-            acciones.append(boton);
+            
+            const editar = document.createElement("button");
+            editar.type = "button";
+            editar.className = "btn btn-primary btn-sm me-2";
+            editar.textContent = "Editar";
+
+            editar.addEventListener("click", () => {
+                usuarioEditando = usuario;
+                formulario.elements.namedItem("nombre").value = usuario.nombre;
+                formulario.elements.namedItem("email").value = usuario.email;
+                formulario.elements.namedItem("rol").value = usuario.rol;
+                campoPassword.value = "";
+                campoPassword.required = false;
+                campoPassword.placeholder = "Vacía para conservar la contraseña";
+                botonAlta.textContent = "Guardar cambios";
+                cancelarEdicion.hidden = false;
+                formulario.elements.namedItem("nombre").focus();
+            });
+
+            acciones.append(editar, boton);
+
             fila.append(acciones);
             listado.append(fila);
         });
@@ -89,30 +124,59 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     formulario.addEventListener("submit", async (evento) => {
         evento.preventDefault();
-        botonAlta.disabled = true;
+
+        const editando = usuarioEditando;
+        const cambios = {
+            nombre: formulario.elements.namedItem("nombre").value.trim(),
+            email: formulario.elements.namedItem("email").value.trim(),
+            password: campoPassword.value
+        };
+
+        if (usuarioActivo.rol === "admin") {
+            cambios.rol = formulario.elements.namedItem("rol").value;
+        }
+
+        // Evita cambiar de registro mientras se está guardando.
+        const controles = [...document.querySelectorAll("input, button")];
+        const estados = controles.map((control) => control.disabled);
+        controles.forEach((control) => { control.disabled = true; });
 
         try {
-            await altaUsuario(
-                formulario.elements.namedItem("nombre").value.trim(),
-                formulario.elements.namedItem("email").value.trim(),
-                formulario.elements.namedItem("password").value
-            );
+            if (editando) {
+                const actualizado = await actualizarUsuario(editando.id, cambios);
 
-            formulario.reset();
-            alert("Usuario registrado correctamente.");
+                if (actualizado.id === usuarioActivo.id) {
+                    usuarioActivo = actualizado;
+                    indicador.textContent = actualizado.nombre;
+                    
+                    document.getElementById("grupo-rol").hidden =
+                        actualizado.rol !== "admin";
+                }
+            } else {
+                await altaUsuario(
+                    cambios.nombre,
+                    cambios.email,
+                    cambios.password,
+                    cambios.rol ?? "usuario"
+                );
+            }
         } catch (error) {
             mostrarError(error);
-            botonAlta.disabled = false;
             return;
+        } finally {
+            controles.forEach((control, indice) => {
+                control.disabled = estados[indice];
+            });
         }
+
+        terminarEdicion();
+        alert(editando ? "Usuario actualizado." : "Usuario registrado.");
 
         try {
             await mostrarUsuarios();
         } catch (error) {
             mostrarError(error);
-        } finally {
-            botonAlta.disabled = false;
-        }
+        }   
     });
 
     try {
@@ -124,6 +188,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         indicador.textContent = usuarioActivo.nombre;
+        document.getElementById("grupo-rol").hidden =
+            usuarioActivo.rol !== "admin";
         await mostrarUsuarios();
     } catch (error) {
         mostrarError(error);

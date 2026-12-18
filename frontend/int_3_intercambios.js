@@ -34,6 +34,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     const formulario = document.querySelector("#form-intercambio");
     const listado = document.querySelector("#listado-intercambios");
 
+    let intercambioEditando = null;
+    const botonGuardar = formulario.querySelector('button[type="submit"]');
+    const cancelarEdicion = document.getElementById("cancelar-edicion");
+
+    function terminarEdicion() {
+        intercambioEditando = null;
+        formulario.reset();
+        botonGuardar.textContent = "Publicar intercambio";
+        cancelarEdicion.hidden = true;
+    }
+
+    cancelarEdicion.addEventListener("click", terminarEdicion);
+
     // FUNCIÓN PARA MOSTRAR EL GRÁFICO
     function dibujarGrafico(intercambios) {
         const canvas = document.querySelector("#grafico-intercambios");
@@ -133,13 +146,32 @@ document.addEventListener("DOMContentLoaded", async () => {
                     }
                 });
 
-                acciones.append(botonEliminar);
+                const botonEditar = document.createElement("button");
+                botonEditar.type = "button";
+                botonEditar.className = "btn btn-primary btn-sm me-2";
+                botonEditar.textContent = "Editar";
+
+                botonEditar.addEventListener("click", () => {
+                    intercambioEditando = intercambio;
+
+                    ["tipo", "titulo", "email", "fecha", "descripcion"].forEach((campo) => {
+                        formulario.elements.namedItem(campo).value = intercambio[campo];
+                    });
+
+                    botonGuardar.textContent = "Guardar cambios";
+                    cancelarEdicion.hidden = false;
+                    formulario.elements.namedItem("titulo").focus();
+                });
+
+                acciones.append(botonEditar, botonEliminar);
+
                 fila.append(acciones);
                 listado.append(fila);
             });
         } catch (error) {
             console.error("Error al cargar los intercambios:", error);
             mostrarMensajeTabla("No se han podido cargar los intercambios.");
+            gestionarError(error);
         }
     }
     
@@ -170,15 +202,34 @@ document.addEventListener("DOMContentLoaded", async () => {
                 descripcion
             };
 
+            const editando = intercambioEditando;
+
+            const controles = [...document.querySelectorAll("input, select, textarea, button")];
+            const estados = controles.map((control) => control.disabled);
+            controles.forEach((control) => { control.disabled = true; });
+
             try {
-                await guardarIntercambio(nuevoIntercambio);
-                formulario.reset();
-                mostrarIntercambios();
-                gestionarError(error);
+                if (editando) {
+                    await actualizarIntercambio(editando.id, nuevoIntercambio);
+                } else {
+                    await guardarIntercambio(nuevoIntercambio);
+                }
             } catch (error) {
-                console.log("Error al guardar:", error);
+                console.error("Error al guardar:", error);
                 gestionarError(error);
+                return;
+            } finally {
+                controles.forEach((control, indice) => {
+                    control.disabled = estados[indice];
+                });
             }
+
+            terminarEdicion();
+            alert(editando
+                ? "Intercambio actualizado correctamente."
+                : "Intercambio publicado correctamente.");
+
+            await mostrarIntercambios();
         });
     }
 });

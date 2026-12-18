@@ -65,7 +65,18 @@
                             <input type="password" id="password" name="password" class="form-control" required>
                         </div>
 
+                        <div id="grupo-rol" class="mb-3" hidden>
+                            <label for="rol" class="form-label">Rol</label>
+                            <select id="rol" name="rol" class="form-select">
+                                <option value="usuario">Usuario</option>
+                                <option value="admin">Administrador</option>
+                            </select>
+                        </div>
                         <button type="submit" class="btn btn-primary w-100">Registrar usuario</button>
+                        <button type="button" id="cancelar-edicion"
+                            class="btn btn-secondary mt-2" hidden>
+                            Cancelar edición
+                        </button>
                     </form>
                 </section>
             </div>

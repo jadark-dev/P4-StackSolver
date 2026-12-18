@@ -21,17 +21,19 @@ export async function obtenerUsuarios() {
     return datos.getUsuarios;
 }
 
-export async function altaUsuario(nombre, email, password) {
+export async function altaUsuario(nombre, email, password, rol = "usuario") {
     const datos = await consultarGraphQL(`
         mutation CrearUsuario(
             $nombre: String!,
             $email: String!,
-            $password: String!
+            $password: String!,
+            $rol: Rol!
         ) {
             crearUsuario(
                 nombre: $nombre,
                 email: $email,
-                password: $password
+                password: $password,
+                rol: $rol
             ) {
                 id
                 nombre
@@ -39,9 +41,50 @@ export async function altaUsuario(nombre, email, password) {
                 rol
             }
         }
-    `, { nombre, email, password });
+    `, { nombre, email, password, rol });
 
     return datos.crearUsuario;
+}
+
+export async function actualizarUsuario(id, cambios) {
+    const variables = {
+        id,
+        nombre: cambios.nombre.trim(),
+        email: cambios.email.trim()
+    };
+
+    if (cambios.password) {
+        variables.password = cambios.password;
+    }
+
+    if (cambios.rol) {
+        variables.rol = cambios.rol;
+    }
+
+    const datos = await consultarGraphQL(`
+        mutation ActualizarUsuario(
+            $id: ID!,
+            $nombre: String!,
+            $email: String!,
+            $password: String,
+            $rol: Rol
+        ) {
+            actualizarUsuario(
+                id: $id,
+                nombre: $nombre,
+                email: $email,
+                password: $password,
+                rol: $rol
+            ) {
+                id
+                nombre
+                email
+                rol
+            }
+        }
+    `, variables);
+
+    return datos.actualizarUsuario;
 }
 
 export async function borrarUsuario(id) {
@@ -116,6 +159,34 @@ export async function guardarIntercambio(intercambio) {
     `, { tipo, titulo, email, fecha, descripcion });
 
     return datos.crearIntercambio;
+}
+
+export async function actualizarIntercambio(id, intercambio) {
+    const { tipo, titulo, email, fecha, descripcion } = intercambio;
+
+    const datos = await consultarGraphQL(`
+        mutation ActualizarIntercambio(
+            $id: ID!,
+            $tipo: TipoIntercambio!,
+            $titulo: String!,
+            $email: String!,
+            $fecha: String!,
+            $descripcion: String!
+        ) {
+            actualizarIntercambio(
+                id: $id,
+                tipo: $tipo,
+                titulo: $titulo,
+                email: $email,
+                fecha: $fecha,
+                descripcion: $descripcion
+            ) {
+                ${camposIntercambio}
+            }
+        }
+    `, { id, tipo, titulo, email, fecha, descripcion });
+
+    return datos.actualizarIntercambio;
 }
 
 export async function borrarIntercambio(id) {
