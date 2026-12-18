@@ -1,25 +1,33 @@
-//El archivo schema.js se encarga de definirle a la API los datos que existen y que se puede hacer
+//schema.js: define los datos de la API y las operaciones que se pueden pedir (contrato del P4)
 import { buildSchema } from "graphql";
 
 export const schema = buildSchema(`
-
-    # TIPOS DE DATOS
+    enum Rol { admin usuario }
+    enum TipoIntercambio { oferta peticion }
+    enum OrdenFecha { recientes antiguos }
 
     type Usuario {
         id: ID!
         nombre: String!
         email: String!
+        rol: Rol!
+    }
+
+    # Lo único que un usuario normal ve de los demás
+    type Autor {
+        id: ID!
+        nombre: String!
     }
 
     type Intercambio {
         id: ID!
-        tipo: String!
+        tipo: TipoIntercambio!
         titulo: String!
         email: String!
         fecha: String!
         descripcion: String!
-        usuarioId: String!
-        autor: Usuario
+        autor: Autor
+        totalSelecciones: Int!
     }
 
     type PaginaIntercambios {
@@ -31,28 +39,19 @@ export const schema = buildSchema(`
     }
 
     type ResumenTipo {
-        tipo: String!
+        tipo: TipoIntercambio!
         total: Int!
         ultimaFecha: String
     }
 
-    enum OrdenFecha {
-        recientes
-        antiguos
-    }
-
-    type AuthPayload {
-        token: String!
-        usuario: Usuario!
-    }
-
-    # Operaciones que nos permiten consultar datos
     type Query {
-        getUsuarios: [Usuario]
-        getIntercambios: [Intercambio]
-        obtenerSeleccion(usuarioId: ID!): [ID!]!
+        usuarioActivo: Usuario
+        getUsuarios: [Usuario!]!
+        getIntercambios: [Intercambio!]!
+        gestionIntercambios: [Intercambio!]!
+        obtenerSeleccion: [ID!]!
         buscarIntercambios(
-            tipo: String
+            tipo: TipoIntercambio
             texto: String
             desde: String
             hasta: String
@@ -64,16 +63,19 @@ export const schema = buildSchema(`
         resumenIntercambios: [ResumenTipo!]!
     }
 
-    # Operaciones para modificar los datos (CRUDs)
     type Mutation {
-        login(email: String!, password: String!): AuthPayload!
-        crearUsuario(nombre: String!, email: String!, password: String!): Usuario
-        actualizarUsuario(id: ID!, nombre: String!, email: String!, password: String!): Usuario
-        borrarUsuario(id: ID!): String
-        actualizarIntercambio(id: ID!, tipo: String!, titulo: String!, email: String!, fecha: String!, descripcion: String!, usuarioId: String!): Intercambio
-        crearIntercambio(tipo: String!, titulo: String!, email: String!, fecha: String!, descripcion: String!, usuarioId: String!): Intercambio
-        borrarIntercambio(id: ID!): String
-        guardarSeleccion(usuarioId: ID!, intercambioId: ID!): Boolean!
-        quitarDeSeleccion(usuarioId: ID!, intercambioId: ID!): Boolean!
+        login(email: String!, password: String!): Usuario!
+        logout: Boolean!
+
+        crearUsuario(nombre: String!, email: String!, password: String!, rol: Rol = usuario): Usuario!
+        actualizarUsuario(id: ID!, nombre: String!, email: String!, password: String, rol: Rol): Usuario!
+        borrarUsuario(id: ID!): Boolean!
+
+        crearIntercambio(tipo: TipoIntercambio!, titulo: String!, email: String!, fecha: String!, descripcion: String!): Intercambio!
+        actualizarIntercambio(id: ID!, tipo: TipoIntercambio!, titulo: String!, email: String!, fecha: String!, descripcion: String!): Intercambio!
+        borrarIntercambio(id: ID!): Boolean!
+
+        guardarSeleccion(intercambioId: ID!): Boolean!
+        quitarDeSeleccion(intercambioId: ID!): Boolean!
     }
 `);

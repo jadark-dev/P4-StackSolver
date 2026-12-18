@@ -1,65 +1,48 @@
-//El archivo db.js es el módulo que se encarga de exportar las funciones conectarDB() y getDB()
-//Utilizamos el driver oficial de MongoDB
+//db.js: conexión con MongoDB mediante Mongoose
 
-import { MongoClient } from "mongodb";
+import mongoose from 'mongoose';
 import dotenv from 'dotenv';
-import bcrypt from 'bcryptjs'; // <-- NUEVA IMPORTACIÓN
-import { prepararColecciones } from './esquemasMongo.js';
+import { Usuario } from './modelos/Usuario.js';
+import { Intercambio } from './modelos/Intercambio.js';
+import { Seleccion } from './modelos/Seleccion.js';
 
-//cargamos las variables del archivo .env
 dotenv.config();
 
-//La URI es la dirección de la base de datos en la nube con MongoDB Atlas
-const uri = process.env.MONGODB_URI;
-const client = new MongoClient(uri);
+//updateOne y similares no pasan las validaciones del esquema si no se activa esto
+mongoose.set('runValidators', true);
 
-//Esta es la variable que utilizamos para guardar la conexión y usarla en los resolvers
-let db;
+mongoose.connection.on('disconnected', () => console.warn('Conexión con MongoDB perdida; Mongoose reintentará.'));
 
-//Esta función establece la conexión inicial con MongoDB
-export async function conectarDB() {
-    try {
-        await client.connect();
-        db = client.db('StackSolverP4');
-        //Validación $jsonSchema e índices de búsqueda (esquemasMongo.js)
-        await prepararColecciones(db);
-        
-        // 1. Índices de Usuarios (email único)
-        await db.collection("usuarios").createIndex(
-            { email: 1 },
-            { unique: true }
-        );
+/**
+ * Conecta con MongoDB, espera a que existan los índices y crea el administrador inicial.
+ * @param {string} [nombreBD] - Las pruebas usan otra base de datos para no tocar la real
+ */
+export async function conectarDB(nombreBD = 'StackSolverP4') {
+    await mongoose.connect(process.env.MONGODB_URI, {
+        dbName: nombreBD,
+        maxPoolSize: 10,               //Hasta 10 conexiones abiertas que se reutilizan entre peticiones
+        serverSelectionTimeoutMS: 8000 //Si la base de datos no responde en 8 s, error claro
+    });
 
-        // 2. Índice compuesto de Selecciones (evita duplicados de usuario+intercambio)
-        await db.collection("selecciones").createIndex(
-            { usuarioId: 1, intercambioId: 1 },
-            { unique: true }
-        );
+    //init() termina cuando los índices están creados. Sin esperar, los primeros
+    //registros podrían colarse con el correo repetido
+    await Promise.all([Usuario.init(), Intercambio.init(), Seleccion.init()]);
 
-        // 3. Crear usuario Administrador de prueba (si no existe)
-        const adminEmail = "admin@stacksolver.com";
-        const adminExistente = await db.collection("usuarios").findOne({ email: adminEmail });
-
-        if (!adminExistente) {
-            const passwordEncriptada = await bcrypt.hash("admin123", 10);
-            await db.collection("usuarios").insertOne({
-                nombre: "Administrador",
-                email: adminEmail,
-                password: passwordEncriptada
-            });
-            console.log(`Usuario administrador creado: ${adminEmail} / admin123`);
-        }
-
-        console.log("Conectado a MongoDB!");
-        return db;
-    } catch (error) {
-        console.log("Error al conectar a MongoDB", error);
-        throw error;
-    }
+    await crearAdminInicial();
+    console.log('Conectado a MongoDB con Mongoose.');
 }
 
-//Esta función se encarga de devolver la conexión activa a los resovlers para que puedan usarla
-export function getDB() {
-    if (!db) throw new Error("Base de Datos no inicializada");
-    return db;
+//El correo y la contraseña del administrador salen del .env: el repositorio es público
+async function crearAdminInicial() {
+    const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
+
+    if (await Usuario.exists({ rol: 'admin' })) return;
+
+    if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+        console.warn('No hay ningún administrador. Define ADMIN_EMAIL y ADMIN_PASSWORD en el .env.');
+        return;
+    }
+
+    await Usuario.create({ nombre: 'Administrador', email: ADMIN_EMAIL, password: ADMIN_PASSWORD, rol: 'admin' });
+    console.log(`Administrador creado: ${ADMIN_EMAIL}`);
 }
