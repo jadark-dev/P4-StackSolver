@@ -1,11 +1,33 @@
-import { guardarIntercambio, obtenerIntercambios, borrarIntercambio, obtenerUsuarioActivo } from "./almacenaje.js";
+import {
+    guardarIntercambio,
+    obtenerIntercambiosGestion,
+    borrarIntercambio,
+    obtenerUsuarioActivo
+} from "./almacenaje.js";
 
-document.addEventListener('DOMContentLoaded', () => {
-    //Actualizamos el nombre en la barra superior
-    const usuarioActivo = obtenerUsuarioActivo();
-    const spanUsuario = document.getElementById('usuarioActivo');
-    if (usuarioActivo && spanUsuario) {
-        spanUsuario.textContent = usuarioActivo.nombre;
+document.addEventListener("DOMContentLoaded", async () => {
+    function gestionarError(error) {
+        if (error.code === "NO_AUTENTICADO") {
+            window.location.href = "login.html";
+            return;
+        }
+
+        alert(error.message);
+    }
+
+    try {
+        const usuarioActivo = await obtenerUsuarioActivo();
+
+        if (!usuarioActivo) {
+            window.location.href = "login.html";
+            return;
+        }
+
+        document.getElementById("usuarioActivo").textContent =
+            usuarioActivo.nombre;
+    } catch (error) {
+        gestionarError(error);
+        return;
     }
 
 
@@ -66,7 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mostrarMensajeTabla("Cargando intercambios...");
 
         try {
-            const intercambios = await obtenerIntercambios();
+            const intercambios = await obtenerIntercambiosGestion();
             dibujarGrafico(intercambios);
 
             if (intercambios.length === 0) {
@@ -107,7 +129,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         await mostrarIntercambios();
                     } catch (error) {
                         console.error("Error al eliminar el intercambio:", error);
-                        alert("No se ha podido eliminar el intercambio.");
+                        gestionarError(error);
                     }
                 });
 
@@ -140,26 +162,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            const usuarioActivo = obtenerUsuarioActivo();
-            const idAutor = usuarioActivo ? usuarioActivo.id : 1;
-
             const nuevoIntercambio = {
-                tipo: tipo,
-                email: email,
-                fecha: fecha,
-                titulo: titulo,
-                descripcion: descripcion,
-                usuarioId: idAutor
+                tipo,
+                email,
+                fecha,
+                titulo,
+                descripcion
             };
 
             try {
                 await guardarIntercambio(nuevoIntercambio);
                 formulario.reset();
                 mostrarIntercambios();
-                alert("Intercambio publicado con éxito.");
+                gestionarError(error);
             } catch (error) {
                 console.log("Error al guardar:", error);
-                alert("Hubo un error al guardar el intercambio.");
+                gestionarError(error);
             }
         });
     }
